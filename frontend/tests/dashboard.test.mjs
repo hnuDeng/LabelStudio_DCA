@@ -11,14 +11,32 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import { withTemporaryModule, createDashboardTemp, removeDashboardTemp, observeChild } from './dashboard-test-support.mjs';
 
-const source = new URL('../src/pages/Dashboard.tsx', import.meta.url);
-const compiled = ts.transpileModule(await readFile(source, 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
+const pagesDir = fileURLToPath(new URL('../src/pages/', import.meta.url));
+const compilerOptions = { module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 };
+const clientCompiled = ts.transpileModule(await readFile(new URL('../src/pages/dashboardClient.ts', import.meta.url), 'utf8'), {
+  compilerOptions,
 }).outputText;
-const dashboard = await withTemporaryModule(fileURLToPath(new URL('../src/pages/', import.meta.url)), compiled,
-  (path) => import(pathToFileURL(path).href));
+const dashboardSource = await readFile(new URL('../src/pages/Dashboard.tsx', import.meta.url), 'utf8');
+
+async function withDashboardModules(callback) {
+  return withTemporaryModule(pagesDir, clientCompiled, async (clientPath) => {
+    const clientUrl = pathToFileURL(clientPath).href;
+    const dashboardCompiled = ts.transpileModule(
+      dashboardSource.replaceAll("'./dashboardClient'", JSON.stringify(clientUrl)),
+      { compilerOptions },
+    ).outputText;
+    return withTemporaryModule(pagesDir, dashboardCompiled, async (dashboardPath) => {
+      const [clientModule, dashboardModule] = await Promise.all([
+        import(clientUrl),
+        import(pathToFileURL(dashboardPath).href),
+      ]);
+      return callback({ ...dashboardModule, ...clientModule });
+    });
+  });
+}
 
 test('renders loading, empty, error and fetched report states', async () => {
+  await withDashboardModules(async (dashboard) => {
   assert.equal(typeof dashboard.DashboardView, 'function');
   const render = (state) => renderToStaticMarkup(React.createElement(dashboard.DashboardView, { state }));
   assert.match(render({ kind: 'loading' }), /Loading/i);
@@ -40,9 +58,11 @@ test('renders loading, empty, error and fetched report states', async () => {
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+  });
 });
 
 test('a real local webhook report reaches the rendered dashboard', async () => {
+  await withDashboardModules(async (dashboard) => {
   const temp = await createDashboardTemp();
   let backend;
   let exited;
@@ -82,4 +102,5 @@ test('a real local webhook report reaches the rendered dashboard', async () => {
     }
     await removeDashboardTemp(temp);
   }
+  });
 });

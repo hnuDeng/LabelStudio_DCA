@@ -1,9 +1,11 @@
+import { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, NavLink, useLocation } from 'react-router-dom';
 import { LayoutDashboard, Brain, Activity, ShieldCheck, Bell } from 'lucide-react';
-import Dashboard from './pages/Dashboard';
-import ActiveLearning from './pages/ActiveLearning';
-import DataQuality from './pages/DataQuality';
-import DriftDetection from './pages/DriftDetection';
+
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const ActiveLearning = lazy(() => import('./pages/ActiveLearning'));
+const DataQuality = lazy(() => import('./pages/DataQuality'));
+const DriftDetection = lazy(() => import('./pages/DriftDetection'));
 
 function Sidebar() {
   return (
@@ -80,12 +82,14 @@ function App() {
         <Sidebar />
         <main className="main-content">
           <Topbar />
-          <Routes>
-            <Route path="/" element={<Dashboard />} />
-            <Route path="/active-learning" element={<ActiveLearning />} />
-            <Route path="/data-quality" element={<DataQuality />} />
-            <Route path="/drift-detection" element={<DriftDetection />} />
-          </Routes>
+          <Suspense fallback={<p role="status">Loading view…</p>}>
+            <Routes>
+              <Route path="/" element={<Dashboard />} />
+              <Route path="/active-learning" element={<ActiveLearning />} />
+              <Route path="/data-quality" element={<DataQuality />} />
+              <Route path="/drift-detection" element={<DriftDetection />} />
+            </Routes>
+          </Suspense>
         </main>
       </div>
     </BrowserRouter>
