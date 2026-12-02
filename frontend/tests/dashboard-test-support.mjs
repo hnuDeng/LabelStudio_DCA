@@ -1,11 +1,22 @@
-import { randomUUID } from 'node:crypto';
-import { mkdtemp, open, realpath, rm, stat, unlink } from 'node:fs/promises';
+import { mkdir, open, realpath, rm, stat, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
+async function reserve(directory, name, extension, create) {
+  for (let version = 1; version <= 1000; version++) {
+    const suffix = version === 1 ? '' : `-v${version}`;
+    const path = join(directory, name + suffix + extension);
+    try {
+      return { path, handle: await create(path) };
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+  }
+  throw new Error('No free test path');
+}
+
 export async function withTemporaryModule(directory, source, callback) {
-  const path = join(directory, `.dashboard-test-${randomUUID()}.mjs`);
-  const file = await open(path, 'wx');
+  const { path, handle: file } = await reserve(directory, '.dashboard-test', '.mjs', (path) => open(path, 'wx'));
   try {
     await file.writeFile(source);
     return await callback(path);
@@ -21,7 +32,7 @@ export async function withTemporaryModule(directory, source, callback) {
 const createdDirectories = new WeakMap();
 
 export async function createDashboardTemp() {
-  const path = await mkdtemp(join(tmpdir(), 'dca-dashboard-'));
+  const { path } = await reserve(tmpdir(), 'dca-dashboard-test', '', mkdir);
   const resolved = await realpath(path);
   const identity = await stat(resolved, { bigint: true });
   const handle = Object.freeze({ path });
@@ -36,7 +47,7 @@ export async function removeDashboardTemp(handle) {
   const target = await realpath(handle.path);
   const identity = await stat(target, { bigint: true });
   if (target !== created.resolved || identity.dev !== created.dev || identity.ino !== created.ino
-      || dirname(target) !== root || !basename(target).startsWith('dca-dashboard-')) {
+      || dirname(target) !== root || !/^dca-dashboard-test(?:-v\d+)?$/.test(basename(target))) {
     throw new Error('Refusing to remove a directory outside the dashboard test temp scope');
   }
   await rm(target, { recursive: true, force: true });

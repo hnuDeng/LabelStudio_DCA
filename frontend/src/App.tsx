@@ -1,88 +1,67 @@
-import { Suspense, lazy } from 'react';
+import { Suspense, lazy, useState } from 'react';
 import { BrowserRouter, Routes, Route, NavLink, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Brain, Activity, ShieldCheck, Bell } from 'lucide-react';
+import { LayoutDashboard, Brain, Activity, ShieldCheck } from 'lucide-react';
+import { ProjectContext } from './pages/workbenchState';
+import './workbench.css';
 
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const ActiveLearning = lazy(() => import('./pages/ActiveLearning'));
 const DataQuality = lazy(() => import('./pages/DataQuality'));
 const DriftDetection = lazy(() => import('./pages/DriftDetection'));
 
+const links = [
+  { path: '/', title: 'Dashboard', Icon: LayoutDashboard },
+  { path: '/active-learning', title: 'Active Learning', Icon: Brain },
+  { path: '/data-quality', title: 'Data Quality', Icon: ShieldCheck },
+  { path: '/drift-detection', title: 'Drift Detection', Icon: Activity },
+];
+
 function Sidebar() {
-  return (
-    <div className="sidebar">
-      <div className="sidebar-brand">
-        <Brain className="text-primary" size={28} color="#6366f1" />
-        <span>DCA Studio</span>
-      </div>
-
-      <div className="nav-menu">
-        <NavLink to="/" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} end>
-          <LayoutDashboard size={20} />
-          <span>Dashboard</span>
-        </NavLink>
-        <NavLink to="/active-learning" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
-          <Brain size={20} />
-          <span>Active Learning</span>
-        </NavLink>
-        <NavLink to="/data-quality" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
-          <ShieldCheck size={20} />
-          <span>Data Quality</span>
-        </NavLink>
-        <NavLink to="/drift-detection" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
-          <Activity size={20} />
-          <span>Drift Detection</span>
-        </NavLink>
-        {/*
-        <NavLink to="/version-control" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
-          <GitBranch size={20} />
-          <span>Versioning</span>
-        </NavLink>
-        */}
-      </div>
-
-      <div style={{ marginTop: 'auto' }}>
-        <div className="card" style={{ padding: '1rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--success)' }}></div>
-          <span style={{ fontSize: '0.875rem' }}>System Online</span>
-        </div>
-      </div>
-    </div>
-  );
+  return <aside className="sidebar">
+    <div className="sidebar-brand"><Brain size={28} /> DCA Studio</div>
+    <nav className="nav-menu" aria-label="Workbench">
+      {links.map(({ path, title, Icon }) => <NavLink key={path} to={path} end
+        className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
+        <Icon size={20} /> <span>{title}</span>
+      </NavLink>)}
+    </nav>
+  </aside>;
 }
 
-function Topbar() {
+function Topbar({ projectId, setProjectId, token, setToken }: {
+  projectId: number; setProjectId: (value: number) => void; token: string; setToken: (value: string) => void;
+}) {
   const location = useLocation();
-  const titleMap: Record<string, string> = {
-    '/': 'Dashboard Overview',
-    '/active-learning': 'Active Learning Controls',
-    '/data-quality': 'Data Quality Assessment',
-    '/drift-detection': 'Drift Detection Monitor',
-    '/version-control': 'Data Versioning',
-  };
-
-  return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
-      <h1 className="page-title">{titleMap[location.pathname] || 'Dashboard'}</h1>
-      <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-        <button className="btn btn-outline" style={{ padding: '0.5rem', borderRadius: '50%' }}>
-          <Bell size={20} />
-        </button>
-        <div style={{ width: '40px', height: '40px', borderRadius: '50%', background: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', color: 'white' }}>
-          AD
-        </div>
-      </div>
-    </div>
-  );
+  const [input, setInput] = useState(String(projectId));
+  const title = links.find((link) => link.path === location.pathname)?.title ?? 'Dashboard';
+  return <header className="workbench-topbar">
+    <div><h1 className="page-title">{title}</h1><small>Project {projectId}</small></div>
+    <form className="workbench-controls" onSubmit={(event) => {
+      event.preventDefault();
+      const id = Number(input);
+      if (Number.isSafeInteger(id) && id > 0) setProjectId(id);
+    }}>
+      <label className="workbench-field">Project ID
+        <input type="number" min="1" required value={input} onChange={(event) => setInput(event.target.value)} />
+      </label>
+      <button className="btn btn-outline" type="submit">Switch project</button>
+      <label className="workbench-field">Operator token
+        <input type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} />
+      </label>
+    </form>
+  </header>;
 }
 
-function App() {
-  return (
-    <BrowserRouter>
+export default function App() {
+  const [projectId, setProjectId] = useState(1);
+  const [token, setToken] = useState('');
+  return <BrowserRouter>
+    <ProjectContext.Provider value={{ projectId, token }}>
       <div className="app-container">
         <Sidebar />
         <main className="main-content">
-          <Topbar />
-          <Suspense fallback={<p role="status">Loading view…</p>}>
+          <Topbar projectId={projectId} setProjectId={setProjectId} token={token} setToken={setToken} />
+          <Suspense key={projectId} fallback={<p role="status">Loading view…</p>}>
             <Routes>
               <Route path="/" element={<Dashboard />} />
               <Route path="/active-learning" element={<ActiveLearning />} />
@@ -92,8 +71,6 @@ function App() {
           </Suspense>
         </main>
       </div>
-    </BrowserRouter>
-  );
+    </ProjectContext.Provider>
+  </BrowserRouter>;
 }
-
-export default App;

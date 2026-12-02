@@ -13,6 +13,7 @@ from backend.drift_detection.models import (
     DriftReport,
     DriftAlert,
     DriftMonitorConfig,
+    DriftDetectionResult,
     DriftLevel,
     AlertType,
     AlertStatus,
@@ -23,6 +24,12 @@ from backend.drift_detection.detectors import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _result_details(result: DriftDetectionResult) -> Dict[str, Any]:
+    values = result.to_dict()
+    details = values.pop("details")
+    return {**details, **values}
 
 
 class DriftDetectionAPI:
@@ -36,7 +43,6 @@ class DriftDetectionAPI:
         self.reports: Dict[int, DriftReport] = {}
         self.alerts: Dict[int, DriftAlert] = {}
         self.configs: Dict[int, DriftMonitorConfig] = {}
-        self._next_baseline_id = 1
         self._next_report_id = 1
         self._next_alert_id = 1
 
@@ -45,18 +51,27 @@ class DriftDetectionAPI:
         with SessionLocal() as db:
             db_baselines = db.query(DBDriftBaseline).all()
             for dbb in db_baselines:
+                feature_statistics = {}
+                feature_observations = {}
+                for name, stored in (dbb.feature_statistics or {}).items():
+                    if isinstance(stored, dict):
+                        summary = dict(stored)
+                        observations = summary.pop("observations", None)
+                        if isinstance(observations, list):
+                            feature_observations[name] = observations
+                        feature_statistics[name] = summary
                 baseline = DriftBaseline(
                     id=dbb.id,
                     project_id=dbb.project_id,
                     name=dbb.name,
                     description="",
-                    feature_statistics=dbb.feature_statistics or {},
+                    feature_statistics=feature_statistics,
+                    feature_observations=feature_observations,
                     label_distribution=dbb.label_distribution or {},
                     sample_count=dbb.sample_count,
                     created_by=None,
                 )
                 self.baselines[baseline.id] = baseline
-                self._next_baseline_id = max(self._next_baseline_id, baseline.id + 1)
 
     def create_baseline(
         self,
@@ -73,45 +88,59 @@ class DriftDetectionAPI:
         features = feature_detector.extract_features(tasks)
 
         feature_statistics = {}
+        feature_observations = {}
         for feature_name, values in features.items():
-            feature_statistics[feature_name] = {
-                "mean": float(np.mean(values)),
-                "std": float(np.std(values)),
-                "min": float(np.min(values)),
-                "max": float(np.max(values)),
-            }
+            feature_observations[feature_name] = values.tolist()
+            kind = feature_detector.feature_kind(values)
+            if kind == "numerical":
+                numeric = values.astype(float)
+                with np.errstate(over="ignore", invalid="ignore"):
+                    summary = {
+                        "mean": float(np.mean(numeric)),
+                        "std": float(np.std(numeric)),
+                        "min": float(np.min(numeric)),
+                        "max": float(np.max(numeric)),
+                    }
+                feature_statistics[feature_name] = {
+                    key: value if np.isfinite(value) else None for key, value in summary.items()
+                }
+            else:
+                feature_statistics[feature_name] = {"kind": kind}
 
         # Compute label distribution
         label_detector = LabelDriftDetector()
         label_distribution = label_detector.extract_labels(annotations)
 
-        baseline = DriftBaseline(
-            id=self._next_baseline_id,
-            project_id=project_id,
-            name=name,
-            description=description,
-            feature_statistics=feature_statistics,
-            label_distribution=label_distribution,
-            sample_count=len(tasks),
-            created_by=user_id,
-        )
-
-        self.baselines[baseline.id] = baseline
-        self._next_baseline_id += 1
-
         # Persist to DB
         from backend.database import SessionLocal, DBDriftBaseline
         with SessionLocal() as db:
             db_baseline = DBDriftBaseline(
-                id=baseline.id,
-                project_id=baseline.project_id,
-                name=baseline.name,
-                feature_statistics=baseline.feature_statistics,
-                label_distribution=baseline.label_distribution,
-                sample_count=baseline.sample_count
+                project_id=project_id,
+                name=name,
+                feature_statistics={
+                    feature_name: {**summary, "observations": feature_observations[feature_name]}
+                    for feature_name, summary in feature_statistics.items()
+                },
+                label_distribution=label_distribution,
+                sample_count=len(tasks),
             )
             db.add(db_baseline)
+            db.flush()
+            baseline_id = db_baseline.id
             db.commit()
+
+        baseline = DriftBaseline(
+            id=baseline_id,
+            project_id=project_id,
+            name=name,
+            description=description,
+            feature_statistics=feature_statistics,
+            feature_observations=feature_observations,
+            label_distribution=label_distribution,
+            sample_count=len(tasks),
+            created_by=user_id,
+        )
+        self.baselines[baseline.id] = baseline
 
         logger.info(f"Created drift baseline {baseline.id} for project {project_id}")
 
@@ -152,38 +181,35 @@ class DriftDetectionAPI:
             DriftReport or None
         """
         baseline = self.baselines.get(baseline_id)
-        if not baseline:
-            logger.error(f"Baseline {baseline_id} not found")
+        if baseline is None or baseline.project_id != project_id:
+            logger.error("Baseline %s not found for project %s", baseline_id, project_id)
             return None
 
         # Detect feature drift
         feature_detector = FeatureDriftDetector()
 
-        # Create baseline tasks from statistics
-        baseline_tasks = [
-            {
-                "data": {
-                    name: stats["mean"]
-                    for name, stats in baseline.feature_statistics.items()
-                }
-            }
-        ]
-
-        feature_results, feature_score, feature_level = feature_detector.detect(
-            baseline_tasks, current_tasks
+        baseline_features = {
+            name: np.array(observations, dtype=object)
+            for name, observations in baseline.feature_observations.items()
+        }
+        current_features = feature_detector.extract_features(current_tasks)
+        feature_results, feature_score, _ = feature_detector.compare_features(
+            baseline_features, current_features
         )
+        for name in sorted(baseline.feature_statistics.keys() - baseline_features.keys()):
+            feature_results[name] = DriftDetectionResult.unassessed(
+                "Baseline contains summary statistics without feature observations",
+                status="unavailable",
+                reference_count=None,
+                current_count=len(current_features.get(name, ())),
+            )
 
         # Detect label drift
         label_detector = LabelDriftDetector()
 
-        # Create baseline annotations from distribution
-        baseline_annotations = [
-            {"result": [{"value": {"choices": [label]}}]}
-            for label, count in baseline.label_distribution.items()
-            for _ in range(count)
-        ]
-
-        label_result = label_detector.detect(baseline_annotations, current_annotations)
+        label_result = label_detector.detect_distributions(
+            baseline.label_distribution, label_detector.extract_labels(current_annotations)
+        )
 
         # Compute overall drift
         overall_score = (feature_score + label_result.drift_score) / 2
@@ -211,8 +237,10 @@ class DriftDetectionAPI:
             label_drift_score=label_result.drift_score,
             overall_drift_score=overall_score,
             details={
-                "feature_drift": {k: v.details for k, v in feature_results.items()},
-                "label_drift": label_result.details,
+                "feature_drift": {
+                    name: _result_details(result) for name, result in feature_results.items()
+                },
+                "label_drift": _result_details(label_result),
             },
             window_start=now - timedelta(hours=window_hours),
             window_end=now,
@@ -223,7 +251,9 @@ class DriftDetectionAPI:
         self._next_report_id += 1
 
         # Create alert if needed
-        if drift_level in (DriftLevel.HIGH, DriftLevel.CRITICAL):
+        if drift_level in (DriftLevel.HIGH, DriftLevel.CRITICAL) and (
+            label_result.has_drift or any(result.has_drift for result in feature_results.values())
+        ):
             self.create_alert(
                 project_id=project_id,
                 report_id=report.id,

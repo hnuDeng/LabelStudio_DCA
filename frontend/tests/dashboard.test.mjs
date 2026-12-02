@@ -16,7 +16,7 @@ const compilerOptions = { module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX
 const clientCompiled = ts.transpileModule(await readFile(new URL('../src/pages/dashboardClient.ts', import.meta.url), 'utf8'), {
   compilerOptions,
 }).outputText;
-const dashboardSource = await readFile(new URL('../src/pages/Dashboard.tsx', import.meta.url), 'utf8');
+const dashboardSource = await readFile(new URL('../src/pages/DashboardView.tsx', import.meta.url), 'utf8');
 
 async function withDashboardModules(callback) {
   return withTemporaryModule(pagesDir, clientCompiled, async (clientPath) => {
@@ -74,6 +74,8 @@ test('a real local webhook report reaches the rendered dashboard', async () => {
   await new Promise((resolve) => socket.close(resolve));
   const root = fileURLToPath(new URL('../../', import.meta.url));
   const env = { ...process.env, PYTHONPATH: root, DCA_DATABASE_URL: `sqlite:///${join(temp.path, 'test.db').replaceAll('\\', '/')}`, LABEL_STUDIO_WEBHOOK_SECRET: 'local-test-secret' };
+  env.DCA_WORKBENCH_DB = join(temp.path, 'workbench.db');
+  env.DCA_WORKBENCH_TOKEN = 'local-workbench-token';
   delete env.TESTING;
   backend = spawn('python', ['-m', 'uvicorn', 'backend.server:app', '--host', '127.0.0.1', '--port', String(port)], { cwd: temp.path, env, stdio: 'ignore' });
   exited = observeChild(backend).then((result) => { termination = result; return result; });
@@ -95,6 +97,22 @@ test('a real local webhook report reaches the rendered dashboard', async () => {
     assert.match(html, /Tasks assessed/);
     assert.match(html, /Annotations assessed/);
     assert.equal((await dashboard.loadQualityReport(80, base)).kind, 'empty');
+    const project = `${base}/api/projects/79`;
+    const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer local-workbench-token' };
+    const add = async (route, data) => {
+      const response = await fetch(`${project}/${route}`, { method: 'POST', headers, body: JSON.stringify(data) });
+      assert.equal(response.status, 201);
+      return response.json();
+    };
+    const ref = await add('datasets/demo/reference');
+    const current = await add('datasets/demo/current');
+    const baseline = await add('drift-baselines', { name: 'Loopback baseline', dataset_id: ref.id });
+    const run = await add('drift-runs', { baseline_id: baseline.id, dataset_id: current.id });
+    assert.equal(run.status, 'detected');
+    assert.equal(run.features.measurement.detected, true);
+    const quality = await (await fetch(`${project}/datasets/${current.id}/quality`)).json();
+    assert.equal(quality.source, 'synthetic');
+    assert.ok(quality.completeness > 0 && quality.completeness < 1);
   } finally {
     if (backend && exited) {
       if (!termination) backend.kill();

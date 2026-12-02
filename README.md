@@ -16,6 +16,8 @@ LabelStudio DCA is a comprehensive Data-Centric AI toolkit, featuring both a Pyt
 
 ## 🚀 Getting Started
 
+For an interactive local demo, follow the [data quality workbench guide](docs/WORKBENCH.md). It covers dataset import, baseline comparison, persistent alerts, annotation quality and budgeted task selection with synthetic sample data.
+
 ### Prerequisites
 - Python 3.11+ (CI uses Python 3.11)
 - Node.js 22.12+ (CI uses Node.js 24; the locked Vite 8 packages require Node.js 20.19+ or 22.12+)
@@ -93,7 +95,7 @@ npm ci
 npm run dev
 ```
 
-The Dashboard defaults to project 1; enter a project ID and select **Load project** to fetch or refresh its latest report. It uses `http://127.0.0.1:8000` by default; set `VITE_API_BASE_URL` before starting Vite to use a different backend URL.
+The Dashboard defaults to project 1. Set the project ID in the top bar to switch the active project throughout the application. The browser uses `http://127.0.0.1:8000` by default. Set `VITE_API_BASE_URL` before starting Vite to use a different backend URL.
 
 ### Verification
 

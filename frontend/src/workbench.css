@@ -1,0 +1,44 @@
+.workbench-topbar, .workbench-controls {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+}
+.workbench-topbar { justify-content: space-between; margin-bottom: 1.65rem; }
+.workbench-topbar .page-title { margin: 0; }
+.workbench-stack { display: grid; gap: 1.15rem; }
+.workbench-section { display: grid; gap: 0.95rem; }
+.workbench-section h2, .workbench-section h3, .workbench-section p { margin: 0; }
+.workbench-field { display: grid; gap: 0.3rem; max-width: 100%; min-width: 0; }
+.workbench-field :is(input, select) {
+  background: var(--bg-secondary, #171b2b);
+  color: var(--text-primary, #eef0f9);
+  border: 1px solid var(--border-color, #454a62);
+  border-radius: 0.5rem;
+  font: inherit;
+  padding: 0.45rem 0.65rem;
+  max-width: 100%;
+}
+.workbench-field input[type="number"] { width: 8rem; }
+.workbench-field input[type="password"] { width: 11rem; }
+.workbench-field input[type="file"] { width: min(100%, 24rem); }
+.workbench-field select { min-width: min(12rem, 100%); }
+.workbench-scroll { overflow: auto; }
+.workbench-scroll table { border-collapse: collapse; width: 100%; text-align: left; }
+.workbench-scroll :is(th, td) { padding: 0.52rem 0.65rem; border-bottom: 1px solid var(--border-color, #454a62); }
+.workbench-scroll small, .workbench-topbar small { color: var(--text-muted); }
+.workbench-metrics { margin: 0.8rem 0; display: flex; flex-wrap: wrap; gap: 1rem 2rem; }
+.workbench-metrics dt { color: var(--text-muted); }
+.workbench-metrics dd { margin: 0.25rem 0 0; font-size: 1.45rem; font-weight: 700; }
+.workbench-records { display: grid; gap: 0.55rem; padding: 0; margin: 0; list-style: none; }
+.workbench-records li { display: flex; align-items: center; flex-wrap: wrap; gap: 0.75rem; }
+.workbench-records time { color: var(--text-muted); }
+.workbench-stack :disabled { cursor: not-allowed; opacity: 0.6; }
+.workbench-stack [role="alert"] { color: #fca5a5; overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .app-container { display: block; height: auto; min-height: 100vh; overflow: visible; }
+  .app-container .sidebar { position: static; width: auto; min-height: auto; padding: 1rem; }
+  .app-container .nav-menu { display: flex; flex-flow: row wrap; }
+  .app-container .main-content { margin-left: 0; padding: 1rem; }
+}

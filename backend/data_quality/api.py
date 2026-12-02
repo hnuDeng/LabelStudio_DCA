@@ -225,5 +225,9 @@ class DataQualityAPI:
         }
 
 
-# Global API instance
-data_quality_api = DataQualityAPI()
+def __getattr__(name):
+    if name == "data_quality_api":
+        instance = DataQualityAPI()
+        globals()[name] = instance
+        return instance
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

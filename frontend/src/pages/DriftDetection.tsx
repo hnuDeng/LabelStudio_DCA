@@ -1,106 +1,115 @@
-import { Activity, AlertOctagon } from 'lucide-react';
-import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+import { useState } from 'react';
+import { DatasetPicker, LoadMessage } from './WorkbenchControls';
+import { formatNumber, request, saveJson } from './workbenchClient';
+import type { Alert, Baseline, Dataset, DriftRun } from './workbenchClient';
+import { useAction, useProject, useResource } from './workbenchState';
 
-const driftData = [
-  { name: '10am', feature: 0.12, label: 0.05 },
-  { name: '11am', feature: 0.15, label: 0.08 },
-  { name: '12pm', feature: 0.22, label: 0.10 },
-  { name: '1pm', feature: 0.45, label: 0.12 },
-  { name: '2pm', feature: 0.68, label: 0.15 },
-  { name: '3pm', feature: 0.72, label: 0.25 },
-  { name: '4pm', feature: 0.81, label: 0.30 },
-];
+const statuses: Record<string, string> = { detected: 'Drift detected', no_detection: 'No significant drift detected', insufficient: 'Insufficient data' };
+
+function RunDetail({ run }: { run: DriftRun }) {
+  return <section className="card workbench-section">
+    <div className="workbench-controls">
+      <h2>Run #{run.id} · {statuses[run.status]}</h2>
+      <button className="btn btn-outline" onClick={() => saveJson(`drift-report-${run.id}.json`, run)}>Export report</button>
+    </div>
+    <p>{run.detected_count} of {run.assessed_count} assessed features detected at α = {run.alpha} after Holm correction.</p>
+    <p>Reference: {run.reference_source === 'synthetic' ? 'Synthetic demo' : 'Imported'} · Current: {run.source === 'synthetic' ? 'Synthetic demo' : 'Imported'}</p>
+    <div className="workbench-scroll"><table>
+      <thead><tr><th>Feature</th><th>Ref / current</th><th>Test statistic</th><th>Holm p</th><th>Effect size</th><th>Result</th></tr></thead>
+      <tbody>{Object.entries(run.features).map(([name, feature]) => <tr key={name}>
+        <th scope="row">{name}<br /><small>{feature.method?.replaceAll('_', ' ')}</small></th>
+        <td>{feature.reference_count} / {feature.current_count}</td><td>{formatNumber(feature.statistic)}</td>
+        <td>{formatNumber(feature.adjusted_p_value)}</td>
+        <td>{feature.wasserstein === null
+          ? feature.total_variation === null ? 'Unavailable' : `TV ${formatNumber(feature.total_variation)}`
+          : `W₁ ${formatNumber(feature.wasserstein)}`}</td>
+        <td>{feature.detected === null ? feature.reason : feature.detected ? 'Detected' : 'Not detected'}</td>
+      </tr>)}</tbody>
+    </table></div>
+    {run.current_only_features.length > 0 && <p>Current-only features: {run.current_only_features.join(', ')}</p>}
+  </section>;
+}
 
 export default function DriftDetection() {
-  return (
-    <div className="animate-fade-in">
-      <div className="grid grid-cols-3" style={{ gridTemplateColumns: '2fr 1fr' }}>
-
-        {/* Main Chart */}
-        <div className="card">
-          <div className="card-header">
-            <h2 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Activity size={20} className="text-primary" />
-              Drift Monitoring (Real-time)
-            </h2>
-            <div className="badge badge-warning">Elevated Risk</div>
-          </div>
-
-          <div style={{ height: '350px', width: '100%', marginTop: '1rem' }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={driftData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="colorFeature" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="var(--danger)" stopOpacity={0.3}/>
-                    <stop offset="95%" stopColor="var(--danger)" stopOpacity={0}/>
-                  </linearGradient>
-                  <linearGradient id="colorLabel" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="var(--primary)" stopOpacity={0.3}/>
-                    <stop offset="95%" stopColor="var(--primary)" stopOpacity={0}/>
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
-                <XAxis dataKey="name" stroke="var(--text-muted)" tick={{ fill: 'var(--text-muted)' }} axisLine={false} tickLine={false} />
-                <YAxis stroke="var(--text-muted)" tick={{ fill: 'var(--text-muted)' }} axisLine={false} tickLine={false} />
-                <Tooltip
-                  contentStyle={{ background: 'var(--bg-card)', border: 'var(--glass-border)', borderRadius: '0.5rem', backdropFilter: 'blur(12px)' }}
-                  itemStyle={{ color: 'var(--text-main)' }}
-                />
-                <Area type="monotone" dataKey="feature" name="Feature Drift" stroke="var(--danger)" strokeWidth={3} fillOpacity={1} fill="url(#colorFeature)" />
-                <Area type="monotone" dataKey="label" name="Label Drift" stroke="var(--primary)" strokeWidth={3} fillOpacity={1} fill="url(#colorLabel)" />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        {/* Status / Alerts */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-          <div className="card" style={{ flex: 1 }}>
-            <div className="card-header">
-              <h2 className="card-title">Active Baselines</h2>
-              <button className="btn btn-outline" style={{ padding: '0.25rem 0.5rem' }}>+ New</button>
-            </div>
-            <div style={{ marginTop: '1rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div style={{ padding: '1rem', background: 'var(--glass-bg)', borderRadius: '0.5rem', border: '1px solid var(--border)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div style={{ fontWeight: 600 }}>v1.2 Production Set</div>
-                  <div className="badge badge-success">Active</div>
-                </div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.5rem' }}>
-                  15,000 samples • Created Sep 10
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="card" style={{ flex: 1 }}>
-            <div className="card-header">
-              <h2 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--warning)' }}>
-                <AlertOctagon size={20} />
-                Recent Alerts
-              </h2>
-            </div>
-
-            <div style={{ marginTop: '1rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div style={{ display: 'flex', gap: '1rem' }}>
-                <div style={{ width: '2px', background: 'var(--danger)', borderRadius: '2px' }}></div>
-                <div>
-                  <div style={{ fontSize: '0.875rem', fontWeight: 600 }}>Critical Feature Drift</div>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>Drift score 0.81 exceeds threshold 0.70</div>
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: '1rem' }}>
-                <div style={{ width: '2px', background: 'var(--warning)', borderRadius: '2px' }}></div>
-                <div>
-                  <div style={{ fontSize: '0.875rem', fontWeight: 600 }}>Label Distribution Shift</div>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>Class 'Background' increased by 20%</div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-      </div>
-    </div>
-  );
+  const { projectId, token } = useProject();
+  const [revision, setRevision] = useState(0);
+  const datasets = useResource<Dataset[]>('datasets');
+  const baselines = useResource<Baseline[]>('drift-baselines', revision);
+  const runs = useResource<DriftRun[]>('drift-runs', revision);
+  const alerts = useResource<Alert[]>('alerts', revision);
+  const [reference, setReference] = useState<number | null>(null);
+  const [name, setName] = useState('');
+  const [baseline, setBaseline] = useState<number | null>(null);
+  const [current, setCurrent] = useState<number | null>(null);
+  const [report, setReport] = useState<DriftRun | null>(null);
+  const action = useAction();
+  const update = () => setRevision((version) => version + 1);
+  const usedReference = baselines?.data?.find((item) => item.id === baseline)?.dataset_id;
+  return <div className="workbench-stack">
+    <section className="card workbench-section">
+      <h2>Compare dataset snapshots</h2>
+      {!token && <p>Enter the operator token to create baselines and comparisons.</p>}
+      <LoadMessage state={datasets} />
+      {datasets?.data?.length === 0 && <p>Import two datasets in Dashboard to begin.</p>}
+      <form className="workbench-controls" onSubmit={(event) => {
+        event.preventDefault();
+        if (reference === null) return;
+        void action.run(async () => {
+          const result = await request<Baseline>(projectId, 'drift-baselines', { method: 'POST', data: { dataset_id: reference, name }, token });
+          setBaseline(result.id);
+          setCurrent(null);
+          update();
+        });
+      }}>
+        <DatasetPicker datasets={datasets?.data ?? []} value={reference} onChange={setReference} label="Reference snapshot" />
+        <label className="workbench-field">Baseline name<input required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} /></label>
+        <button className="btn btn-outline" disabled={!token || action.pending || reference === null}>Save baseline</button>
+      </form>
+      {baselines?.error && <p role="alert">{baselines.error}</p>}
+      <form className="workbench-controls" onSubmit={(event) => {
+        event.preventDefault();
+        if (baseline === null || current === null) return;
+        void action.run(async () => {
+          setReport(await request<DriftRun>(projectId, 'drift-runs', { method: 'POST', data: { baseline_id: baseline, dataset_id: current }, token }));
+          update();
+        });
+      }}>
+        <label className="workbench-field">Saved baseline
+          <select required value={baseline ?? ''} onChange={(event) => { setBaseline(Number(event.target.value)); setCurrent(null); }}>
+            <option value="" disabled>Choose a baseline</option>
+            {baselines?.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>
+        <DatasetPicker datasets={(datasets?.data ?? []).filter((item) => item.id !== usedReference)}
+          value={current} onChange={setCurrent} label="Current snapshot" />
+        <button className="btn btn-outline" disabled={!token || action.pending || baseline === null || current === null}>Run comparison</button>
+      </form>
+      {action.pending && <p role="status">Saving workbench changes…</p>}
+      {action.error && <p role="alert">{action.error}</p>}
+    </section>
+    {report && <RunDetail run={report} />}
+    <section className="card workbench-section">
+      <h2>Run history</h2>
+      <LoadMessage state={runs} />
+      {runs?.data?.length === 0 && <p>No comparisons yet.</p>}
+      <ul className="workbench-records">{runs?.data?.map((run) => <li key={run.id}>
+        <button className="btn btn-outline" onClick={() => setReport(run)}>Run #{run.id}</button>
+        <span>{statuses[run.status]}</span><time dateTime={run.created_at}>{new Date(run.created_at).toLocaleString()}</time>
+      </li>)}</ul>
+    </section>
+    <section className="card workbench-section">
+      <h2>Alerts</h2>
+      <LoadMessage state={alerts} />
+      {alerts?.data?.length === 0 && <p>No alerts for this project.</p>}
+      <ul className="workbench-records">{alerts?.data?.map((alert) => <li key={alert.id}>
+        <span>Run #{alert.run_id} · {alert.status}</span>
+        {alert.status !== 'resolved' && <button className="btn btn-outline" disabled={!token || action.pending} onClick={() => action.run(async () => {
+          await request(projectId, `alerts/${alert.id}`, {
+            method: 'PATCH', token, data: { status: alert.status === 'active' ? 'acknowledged' : 'resolved' },
+          });
+          update();
+        })}>{alert.status === 'active' ? 'Acknowledge' : 'Resolve'}</button>}
+      </li>)}</ul>
+    </section>
+  </div>;
 }

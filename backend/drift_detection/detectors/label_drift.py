@@ -2,16 +2,11 @@
 Label drift detector.
 """
 
-import logging
 from collections import Counter
 from typing import Any, Dict, List
 
-import numpy as np
-
 from backend.drift_detection.detectors.statistical import ChiSquareDetector
 from backend.drift_detection.models import DriftDetectionResult
-
-logger = logging.getLogger(__name__)
 
 
 class LabelDriftDetector:
@@ -80,33 +75,16 @@ class LabelDriftDetector:
         Returns:
             DriftDetectionResult
         """
-        baseline_dist = self.extract_labels(baseline_annotations)
-        current_dist = self.extract_labels(current_annotations)
-
-        if not baseline_dist or not current_dist:
-            return DriftDetectionResult(
-                has_drift=False,
-                drift_score=0.0,
-                details={"message": "Insufficient label data"},
-            )
-
-        # Get all labels
-        all_labels = set(baseline_dist.keys()) | set(current_dist.keys())
-
-        # Create arrays for chi-square test
-        baseline_counts = np.array(
-            [baseline_dist.get(label, 0) for label in all_labels]
-        )
-        current_counts = np.array([current_dist.get(label, 0) for label in all_labels])
-
-        # Perform detection
-        result = self.detector.detect(baseline_counts, current_counts)
-        result.details.update(
-            {
-                "baseline_distribution": baseline_dist,
-                "current_distribution": current_dist,
-                "labels": list(all_labels),
-            }
+        return self.detect_distributions(
+            self.extract_labels(baseline_annotations),
+            self.extract_labels(current_annotations),
         )
 
+    def detect_distributions(
+        self, baseline: Dict[str, int], current: Dict[str, int]
+    ) -> DriftDetectionResult:
+        """Compare label counts without expanding them into annotations."""
+        result = self.detector.detect_counts(baseline, current)
+        if not baseline or not current:
+            result.details["message"] = "Insufficient label data"
         return result

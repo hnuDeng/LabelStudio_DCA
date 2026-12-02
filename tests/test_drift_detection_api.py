@@ -1,8 +1,8 @@
 import tests
 
 import unittest
+from backend.database import DBDriftBaseline, SessionLocal
 from backend.drift_detection.api import DriftDetectionAPI
-import numpy as np
 
 class TestDriftDetectionAPI(unittest.TestCase):
     def setUp(self):
@@ -37,6 +37,51 @@ class TestDriftDetectionAPI(unittest.TestCase):
         self.assertIsNotNone(report)
         self.assertTrue(hasattr(report, "drift_level"))
         self.assertTrue(hasattr(report, "overall_drift_score"))
+
+    def test_reloaded_baseline_preserves_distribution_shape(self):
+        tasks = [{"data": {"feature": value}} for value in [-2, 2] * 25]
+        baseline = self.api.create_baseline(1, "distribution", tasks, [])
+        reloaded = DriftDetectionAPI()
+
+        same = reloaded.run_detection(1, baseline.id, tasks, [])
+        changed = reloaded.run_detection(
+            1, baseline.id, [{"data": {"feature": 0}} for _ in tasks], []
+        )
+
+        self.assertIs(same.details["feature_drift"]["feature"].get("has_drift"), False)
+        result = changed.details["feature_drift"]["feature"]
+        self.assertTrue(result.get("has_drift"))
+        self.assertAlmostEqual(result["statistic"], 0.5)
+
+    def test_summary_only_baseline_reports_feature_unavailable(self):
+        with SessionLocal() as db:
+            row = DBDriftBaseline(
+                project_id=1,
+                name="historical",
+                feature_statistics={"feature": {"mean": 0, "min": -2, "max": 2, "std": 2}},
+                label_distribution={"a": 20, "b": 20},
+                sample_count=40,
+            )
+            db.add(row)
+            db.flush()
+            baseline_id = row.id
+            db.commit()
+
+        tasks = [{"data": {"feature": 5}} for _ in range(40)]
+        annotations = [{"result": [{"value": {"choices": ["b"]}}]} for _ in tasks]
+        report = DriftDetectionAPI().run_detection(1, baseline_id, tasks, annotations)
+
+        feature = report.details["feature_drift"]["feature"]
+        self.assertEqual(feature.get("status"), "unavailable")
+        self.assertIsNone(feature["p_value"])
+        self.assertIn("observations", feature["reason"])
+        self.assertTrue(report.details["label_drift"].get("has_drift"))
+
+    def test_cannot_run_detection_with_another_projects_baseline(self):
+        baseline = self.api.create_baseline(1, "other project", [], [])
+
+        self.assertIsNone(self.api.run_detection(2, baseline.id, [], []))
+        self.assertEqual(self.api.get_reports(2), [])
 
     def test_get_alerts(self):
         alerts = self.api.get_alerts(1)

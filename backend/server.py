@@ -1,6 +1,6 @@
 from fastapi import FastAPI, Depends, HTTPException, Header
 from pydantic import BaseModel
-from typing import List, Dict, Any, Optional
+from typing import Dict, Any, Optional
 import os
 import hmac
 import hashlib
@@ -10,10 +10,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
 # Import existing APIs
-from backend.active_learning.api import ActiveLearningAPI
-from backend.drift_detection.api import DriftDetectionAPI
 from backend.data_quality.api import DataQualityAPI
-from backend.anomaly_detection.engine import AnomalyDetectionEngine
+from backend.workbench.routes import create_router
 
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -23,10 +21,15 @@ app = FastAPI(
     version="1.0.0"
 )
 
+local_origins = [
+    f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (5173, 4173)
+]
+configured_origins = os.environ.get("DCA_ALLOWED_ORIGINS")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Allows all origins
-    allow_credentials=True,
+    allow_origins=[value.strip() for value in configured_origins.split(",") if value.strip()]
+    if configured_origins is not None else local_origins,
+    allow_credentials=False,
     allow_methods=["*"],  # Allows all methods
     allow_headers=["*"],  # Allows all headers
 )
@@ -37,11 +40,12 @@ LABEL_STUDIO_API_KEY = os.environ.get("LABEL_STUDIO_API_KEY", "")
 
 LABEL_STUDIO_WEBHOOK_SECRET = os.environ.get("LABEL_STUDIO_WEBHOOK_SECRET", "")
 
-# In-memory instances for demonstration (in production, they'd use a real DB)
-al_api = ActiveLearningAPI()
-drift_api = DriftDetectionAPI()
-dq_api = DataQualityAPI()
-anomaly_engine = AnomalyDetectionEngine(project_id=1)
+app.include_router(create_router(
+    os.environ.get("DCA_WORKBENCH_DB"),
+    os.environ.get("DCA_WORKBENCH_TOKEN", ""),
+))
+
+dq_api = None
 
 def verify_webhook_token(authorization: Optional[str] = Header(None)):
     """Authenticate the static Bearer header configured in Label Studio."""
@@ -114,7 +118,8 @@ async def label_studio_webhook(payload: WebhookPayload, verified: bool = Depends
             if existing:
                 return {"status": "duplicate", "action": action, "report_id": existing.report_id}
         annotation = dict(payload.annotation, task_id=task_id)
-        report = dq_api.run_assessment(project_id, [payload.task], [annotation],
+        quality = dq_api if dq_api is not None else DataQualityAPI()
+        report = quality.run_assessment(project_id, [payload.task], [annotation],
             assessors=["completeness"], event_hash=event_hash)
     except IntegrityError:
         try:
@@ -152,4 +157,4 @@ def health_check():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host="127.0.0.1", port=8000)

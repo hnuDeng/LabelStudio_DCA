@@ -51,6 +51,7 @@ class DriftBaseline:
     is_active: bool = True
     created_at: datetime = field(default_factory=datetime.now)
     created_by: Optional[int] = None
+    feature_observations: Dict[str, List[Any]] = field(default_factory=dict, repr=False)
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary."""
@@ -199,6 +200,16 @@ class DriftDetectionResult:
     p_value: Optional[float] = None
     statistic: Optional[float] = None
     details: Dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def unassessed(
+        cls, reason: str, *, status: str = "insufficient", **details: Any
+    ) -> "DriftDetectionResult":
+        return cls(
+            has_drift=False,
+            drift_score=0.0,
+            details={"status": status, "reason": reason, **details},
+        )
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary."""
